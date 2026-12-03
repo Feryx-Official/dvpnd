@@ -1793,6 +1793,26 @@
         "go test -count=1 -run '^(TestMessagesMatchTheChainContract)$' ./context/"
       ],
       "expect": "--- FAIL"
+    },
+    {
+      "name": "[CH-15] a usage report carries a proof signature",
+      "file": "context/tx.go",
+      "find": "sdkmath.NewInt(r.Upload), r.Duration, nil)",
+      "replace": "sdkmath.NewInt(r.Upload), r.Duration, []byte{1})",
+      "run": [
+        "go test -count=1 -run '^(TestAUsageReportIsTheNodesOwn)$' ./context/"
+      ],
+      "expect": "carries a proof signature of 1 bytes"
+    },
+    {
+      "name": "[CH-15] the node reports only the first of its sessions",
+      "file": "context/tx.go",
+      "find": "\tfor _, r := range reports {\n\t\tmessages = append(messages, c.sessionReportMsg(r))\n\t}\n",
+      "replace": "\tfor _, r := range reports[:min(1, len(reports))] {\n\t\tmessages = append(messages, c.sessionReportMsg(r))\n\t}\n",
+      "run": [
+        "go test -count=1 -run '^(TestAUsageReportIsTheNodesOwn)$' ./context/"
+      ],
+      "expect": "3 sessions are reported with 1 messages"
     }
   ]
 }

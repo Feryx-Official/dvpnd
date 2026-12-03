@@ -65,3 +65,9 @@ signs transactions unattended, so its key lives on the server. IDs as in
   every entry, with their signers as the node's codec resolves them, through the chain's
   own signer extraction, and the copy matches the chain's fixture in the library the node
   links. Since FeryxHub's Phase 4d the node builds on the chain's own SDK 0.53 library.
+- **[CH-15] A usage report is the node's own: one message for each of its sessions, all in
+  one transaction, and no proof signature in any.** FeryxHub bills usage on the node's
+  report, within what the session prepaid, and refuses the setting that would ask each
+  report for its session owner's signature: no client makes one, so a node has none to
+  attach. The chain's own tests send the report in this shape. A node that attached a
+  signature, or split its reports, would no longer be what those tests hold the chain to.

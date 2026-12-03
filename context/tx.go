@@ -29,12 +29,24 @@ func (c *Context) nodeStatusMsg() sdk.Msg {
 	return nodetypes.NewMsgUpdateNodeStatusRequest(c.Address(), v1base.StatusActive)
 }
 
-// sessionReportMsg carries no proof signature: the signature is the client's
-// and is only checked by the chain when its proof_verification_enabled
-// parameter is on, and the node has no client signature to attach (as
-// upstream did not).
+// sessionReportMsg carries no proof signature. A report is the node's own:
+// the chain bills usage on the node's word, within what the session
+// prepaid, and refuses the setting that would ask a report for its session
+// owner's signature, which the node has none of to attach (as upstream had
+// not).
 func (c *Context) sessionReportMsg(r types.Report) sdk.Msg {
 	return sessiontypes.NewMsgUpdateSessionRequest(c.Address(), r.ID, sdkmath.NewInt(r.Download), sdkmath.NewInt(r.Upload), r.Duration, nil)
+}
+
+// sessionReportMsgs is one report for each session, in the sessions' order:
+// the messages of the one transaction the node reports its sessions with.
+func (c *Context) sessionReportMsgs(reports ...types.Report) []sdk.Msg {
+	messages := make([]sdk.Msg, 0, len(reports))
+	for _, r := range reports {
+		messages = append(messages, c.sessionReportMsg(r))
+	}
+
+	return messages
 }
 
 func (c *Context) RegisterNode() error {
@@ -76,12 +88,7 @@ func (c *Context) UpdateNodeStatus() error {
 func (c *Context) UpdateSessions(reports ...types.Report) error {
 	c.Log().Info("Updating the sessions...")
 
-	messages := make([]sdk.Msg, 0, len(reports))
-	for _, r := range reports {
-		messages = append(messages, c.sessionReportMsg(r))
-	}
-
-	_, err := c.Client().Tx(messages...)
+	_, err := c.Client().Tx(c.sessionReportMsgs(reports...)...)
 	if err != nil {
 		c.Log().Error("failed to update the sessions", "error", err)
 		return err
