@@ -12,7 +12,9 @@ passwords) must not pile up on the node either. IDs as in `test/README.md`.
   debug.** Client addresses and the destinations they reach appear at Hysteria's info
   level, OpenVPN's verb 3 and XRAY's warnings; V2Ray logs nothing.
 - **[PV-3] Peer keys and session passwords appear in the log only as a short tag.**
-- **[PV-4] A deleted session leaves no trace in the database file.** The database is
+- **[PV-4] A deleted session leaves no trace in the database file.** Its wallet
+  address, its peer key and the configuration kept for its retries (an OpenVPN client
+  key among them) go with it. The database is
   opened with `secure_delete`, which zeroes deleted rows, and a rollback journal deleted
   after each write, and compacted (VACUUM) at start, because rows deleted by an earlier
   release can still sit in free pages with their wallet addresses and peer keys. The
@@ -23,7 +25,7 @@ passwords) must not pile up on the node either. IDs as in `test/README.md`.
   in a log of the install.
 - **[PV-6] The node's files are readable by their owner only, and a configured value
   stays one value.** Config files hold keys and passwords, and the session database
-  wallet addresses and proxy UUIDs; a file an earlier release left wider is narrowed. A
+  wallet addresses, proxy UUIDs and each session's kept configuration; a file an earlier release left wider is narrowed. A
   value passed to `config set` is escaped so it reads back as the same single value.
 - **[PV-7] The configuration the node logs at start is redacted.**
 - **[PV-8] The Handshake resolver is off by default; when on, it listens on the tunnel

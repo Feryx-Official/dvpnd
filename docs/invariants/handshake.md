@@ -24,7 +24,10 @@ node must keep doing. IDs as in `test/README.md`.
   and the body stays what clients accept.** The TLS certificate is self-signed and
   nothing on the chain vouches for it; the signature proves the reply came from the node
   the client paid. A probe once refused extra keys in the body, so the signature is a
-  header. A reply that cannot be signed still goes out, unsigned.
+  header. A reply that cannot be rendered or signed never goes out: what the handshake
+  added is taken back under the admission lock (a new session's peer and row; a
+  reconnect's new peer, the session staying held without one), and the client is told
+  503 and asks again ([SL-23]).
 - **[HS-6] The signed digest is exactly the one `docs/protocols.md` specifies.** Clients
   verify against the spec; any change to the digest breaks every client that checks it.
   A fixed vector pins it, in the node and in `tools/e2e`.
@@ -59,3 +62,11 @@ node must keep doing. IDs as in `test/README.md`.
   User-Agent and the error of a handshake that failed inside the node, which can quote
   the request, have their line breaks written as `\r` and `\n`. The node's JSON and
   console writers escape them as well; this holds whatever logger the node is given.
+- **[HS-16] The legacy endpoint refuses a session the shielded pool started, even when
+  the operator turns it on.** Its signature covers the session id alone, so a captured
+  request could be replayed with another peer key. A direct session the pool paid for
+  carries the chain's mark; one the pool admitted under a subscription it sold is named
+  only in the pool's index of the sessions it started, which the node reads from the
+  pool's store under the pool's own key. The refusal names `POST /`, the handshake that
+  serves the session. A chain without the pool has no such store, and the endpoint
+  answers as before; a read the chain does not answer refuses the session.

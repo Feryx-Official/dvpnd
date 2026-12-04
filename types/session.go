@@ -40,6 +40,21 @@ type Session struct {
 	// duration the node reports, up to these hours, so time served beyond
 	// them is never paid.
 	MaxDuration int64
+	// RequestSum is the SHA-256 of the peer request the session's peer was
+	// admitted for; nil for a peer the legacy endpoint admitted, which sends
+	// none.
+	RequestSum []byte
+	// Result is what the service returned when it admitted the peer
+	// (WireGuard's tunnel addresses, OpenVPN's client certificate and key),
+	// from which the handshake's reply is rendered. A client whose reply was
+	// lost asks again and is answered from it: the services differ on an
+	// admission made twice, and the data plane is not touched.
+	Result []byte
+	// ServedBefore is what the session's earlier peers moved on this node
+	// since it was admitted, once a later peer replaced them (Readmit): the
+	// service counts the new peer from zero, and the allocation counts it
+	// all.
+	ServedBefore int64
 }
 
 // Report is what the node sends the chain for a session: cumulative totals,
@@ -53,9 +68,28 @@ type Report struct {
 
 // ServedBytes is what this node process has moved for the session: the
 // reported totals minus what the chain already held when the peer was
-// admitted.
+// admitted, with what the session's earlier peers moved before a later one
+// replaced them.
 func (s *Session) ServedBytes() int64 {
-	return AddCounters(s.Download-s.BaseDownload, s.Upload-s.BaseUpload)
+	return AddCounters(AddCounters(s.Download-s.BaseDownload, s.Upload-s.BaseUpload), s.ServedBefore)
+}
+
+// Readmit moves the row on to a peer that replaces the session's earlier one
+// at now. The service counts the new peer from zero, so the totals the row
+// holds become its base, and what the earlier peers served is carried in
+// ServedBefore. The duration goes on from what was served: until now when
+// the earlier peer was still connected, until the row's last write when it
+// had gone already, as an evicted peer's has.
+func (s *Session) Readmit(now time.Time, connected bool) {
+	until := s.UpdatedAt
+	if connected {
+		until = now
+	}
+
+	s.ServedBefore = s.ServedBytes()
+	s.BaseDuration += int64(max(until.Sub(s.CreatedAt), 0))
+	s.BaseDownload, s.BaseUpload = s.Download, s.Upload
+	s.CreatedAt = now
 }
 
 // AddCounters adds two byte counters, saturating at the largest int64

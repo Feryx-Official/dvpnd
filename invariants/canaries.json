@@ -560,8 +560,8 @@
     {
       "name": "[HS-5] a successful handshake reply goes out unsigned",
       "file": "api/session/handshake.go",
-      "find": "\t\t\tc.Header(ReplySignatureHeader, header)",
-      "replace": "\t\t\t_ = header",
+      "find": "\t\tc.Header(ReplySignatureHeader, header)",
+      "replace": "\t\t_ = header",
       "run": [
         "go test -count=1 -run '^(TestSignedReply|TestHandshakeReplyIsSigned)$' ./api/session/"
       ],
@@ -1813,6 +1813,198 @@
         "go test -count=1 -run '^(TestAUsageReportIsTheNodesOwn)$' ./context/"
       ],
       "expect": "3 sessions are reported with 1 messages"
+    },
+    {
+      "name": "[SL-23] a held session's kept answer is given for another peer request",
+      "file": "api/session/admit.go",
+      "find": "held.Key != req.PeerKey() || held.Result == nil || !bytes.Equal(held.RequestSum, req.RequestSum())",
+      "replace": "held.Key != req.PeerKey() || held.Result == nil || !bytes.Equal(held.RequestSum, held.RequestSum)",
+      "run": [
+        "go test -count=1 -run '^(TestAReconnectReplacesOnlyTheSessionsPeer)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a held session's kept answer is given without its peer in place",
+      "file": "api/session/admit.go",
+      "find": "\treturn ctx.HasPeer(held.Key)\n}",
+      "replace": "\treturn true, nil\n}",
+      "run": [
+        "go test -count=1 -run '^(TestAReplyThatCannotBeSignedIsNotSent)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] the legacy endpoint answers a held session again",
+      "file": "api/session/admit.go",
+      "find": "\treturn !req.Legacy && row.Address == req.AccAddress.String()",
+      "replace": "\treturn row.Address == req.AccAddress.String()",
+      "run": [
+        "go test -count=1 -run '^(TestTheLegacyEndpointDoesNotAnswerAHeldSessionAgain|TestConcurrentHandshakesForOneSession)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] another account's handshake for a held session is not refused as one",
+      "file": "api/session/admit.go",
+      "find": "\treturn !req.Legacy && row.Address == req.AccAddress.String()",
+      "replace": "\treturn !req.Legacy",
+      "run": [
+        "go test -count=1 -run '^(TestAHeldSessionIsAnsweredOnlyForItsAccount)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a held session is refused as full while its account holds a peer",
+      "file": "api/session/admit.go",
+      "find": "\t\tif held {\n\t\t\tif holds, err = holdsPeer(ctx, req.AccAddress); err != nil {",
+      "replace": "\t\tif false {\n\t\t\tif holds, err = holdsPeer(ctx, req.AccAddress); err != nil {",
+      "run": [
+        "go test -count=1 -run '^(TestAHeldSessionIsNotRefusedAsFull)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a held session is let past a full node although its account holds no peer",
+      "file": "api/session/admit.go",
+      "find": "\t\tif !holds {\n",
+      "replace": "\t\tif !holds && !held {\n",
+      "run": [
+        "go test -count=1 -run '^(TestAHeldSessionIsNotRefusedAsFull)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a reconnect's byte cap ignores what the row moved and the chain does not hold",
+      "file": "api/session/admit.go",
+      "find": "\t\t\tremainingBytes -= unreported\n",
+      "replace": "",
+      "run": [
+        "go test -count=1 -run '^(TestAReplacedPeerIsCountedFromWhatTheRowHeld)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a replaced peer is counted from the session's first base",
+      "file": "types/session.go",
+      "find": "\ts.BaseDownload, s.BaseUpload = s.Download, s.Upload\n",
+      "replace": "",
+      "run": [
+        "go test -count=1 -run '^(TestReadmitGoesOnFromWhatTheRowHeld|TestAReplacedPeerIsCountedFromWhatTheRowHeld)$' ./types/",
+        "go test -count=1 -run '^(TestReadmitGoesOnFromWhatTheRowHeld|TestAReplacedPeerIsCountedFromWhatTheRowHeld)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] what a session's earlier peers served drops out of the allocation",
+      "file": "types/session.go",
+      "find": "\treturn AddCounters(AddCounters(s.Download-s.BaseDownload, s.Upload-s.BaseUpload), s.ServedBefore)",
+      "replace": "\treturn AddCounters(s.Download-s.BaseDownload, s.Upload-s.BaseUpload)",
+      "run": [
+        "go test -count=1 -run '^(TestReadmitGoesOnFromWhatTheRowHeld|TestAReplacedPeerIsCountedFromWhatTheRowHeld)$' ./types/",
+        "go test -count=1 -run '^(TestReadmitGoesOnFromWhatTheRowHeld|TestAReplacedPeerIsCountedFromWhatTheRowHeld)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[SL-23] a replaced session's duration counts the time its peer was gone",
+      "file": "types/session.go",
+      "find": "\tif connected {\n\t\tuntil = now\n\t}",
+      "replace": "\t_ = connected\n\tuntil = now",
+      "run": [
+        "go test -count=1 -run '^(TestReadmitGoesOnFromWhatTheRowHeld)$' ./types/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-5] a new session whose reply could not be signed keeps its peer and row",
+      "file": "api/session/admit.go",
+      "find": "\t\t\ttakeBack(ctx, req)\n",
+      "replace": "",
+      "run": [
+        "go test -count=1 -run '^(TestAReplyThatCannotBeSignedIsNotSent)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-5] a reconnect whose reply could not be signed keeps its new peer",
+      "file": "api/session/admit.go",
+      "find": "\t\tif apiErr := seal(peer); apiErr != nil {\n\t\t\tdropPeer(ctx, req)\n",
+      "replace": "\t\tif apiErr := seal(peer); apiErr != nil {\n",
+      "run": [
+        "go test -count=1 -run '^(TestAReplyThatCannotBeSignedIsNotSent)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-5] a reply the node cannot sign goes out unsigned",
+      "file": "api/session/handshake.go",
+      "find": "\t\t\t\t\treturn newAPIError(http.StatusServiceUnavailable, 10, fmt.Errorf(\"could not sign the handshake reply: %w\", err))",
+      "replace": "\t\t\t\t\treturn nil",
+      "run": [
+        "go test -count=1 -run '^(TestAReplyThatCannotBeSignedIsNotSent)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] the legacy endpoint admits a session the shielded pool started",
+      "file": "api/session/admit.go",
+      "find": "\tif req.Legacy {\n\t\tif apiErr := refuseShielded(chain, session); apiErr != nil {",
+      "replace": "\tif false {\n\t\tif apiErr := refuseShielded(chain, session); apiErr != nil {",
+      "run": [
+        "go test -count=1 -run '^(TestTheLegacyEndpointRefusesTheShieldedPoolsSessions)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] the legacy endpoint ignores the chain's mark of a direct session the pool paid for",
+      "file": "api/session/admit.go",
+      "find": "\tif s, ok := session.(*nodetypes.Session); ok && s.Shielded {",
+      "replace": "\tif s, ok := session.(*nodetypes.Session); ok && s.Shielded && false {",
+      "run": [
+        "go test -count=1 -run '^(TestTheLegacyEndpointRefusesTheShieldedPoolsSessions)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] the legacy endpoint ignores the pool's index of its sessions",
+      "file": "api/session/admit.go",
+      "find": "\tif started {\n\t\treturn refused\n\t}",
+      "replace": "\tif started && false {\n\t\treturn refused\n\t}",
+      "run": [
+        "go test -count=1 -run '^(TestTheLegacyEndpointRefusesTheShieldedPoolsSessions)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] the legacy endpoint admits a session when the chain does not say whose it is",
+      "file": "api/session/admit.go",
+      "find": "\tif err != nil {\n\t\treturn newAPIError(http.StatusInternalServerError, 5, err)\n\t}\n\tif started {",
+      "replace": "\tif err != nil {\n\t\treturn nil\n\t}\n\tif started {",
+      "run": [
+        "go test -count=1 -run '^(TestTheLegacyEndpointRefusesTheShieldedPoolsSessions)$' ./api/session/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] an answer the node does not know is taken for a chain without the pool",
+      "file": "lite/query.go",
+      "find": "\treturn false, fmt.Errorf(\"the chain answered code %d (%s): %s\", r.Code, r.Codespace, r.Log)",
+      "replace": "\treturn false, nil",
+      "run": [
+        "go test -count=1 -run '^(TestTheShieldedPoolsIndexIsReadWithItsOwnKey)$' ./lite/"
+      ],
+      "expect": "--- FAIL"
+    },
+    {
+      "name": "[HS-16] the pool's index is read under another key",
+      "file": "lite/query.go",
+      "find": "\tkey := shieldedtypes.WalletKey(shieldedtypes.SessionReceiptPrefix, id)",
+      "replace": "\tkey := shieldedtypes.WalletKey(shieldedtypes.SubscriptionReceipt, id)",
+      "run": [
+        "go test -count=1 -run '^(TestTheShieldedPoolsIndexIsReadWithItsOwnKey)$' ./lite/"
+      ],
+      "expect": "--- FAIL"
     }
   ]
 }

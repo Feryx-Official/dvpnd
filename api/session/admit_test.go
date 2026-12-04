@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -110,6 +111,8 @@ func (f *fakeChain) QueryAllocation(uint64, sdk.AccAddress) (*v2subscriptiontype
 	return nil, nil
 }
 
+func (f *fakeChain) QueryShieldedSession(uint64) (bool, error) { return false, nil }
+
 func randomBytes(t *testing.T, n int) []byte {
 	t.Helper()
 	b := make([]byte, n)
@@ -177,7 +180,7 @@ func TestConcurrentHandshakesHoldMaxPeers(t *testing.T) {
 		wg.Add(1)
 		go func(id uint64) {
 			defer wg.Done()
-			_, apiErr := admit(ctx, chain, admitRequest{AccAddress: accounts[id], ID: id, PeerData: randomBytes(t, 32)})
+			_, apiErr := admit(ctx, chain, admitRequest{AccAddress: accounts[id], ID: id, PeerData: randomBytes(t, 32)}, nil)
 			if apiErr == nil {
 				mu.Lock()
 				admitted++
@@ -195,37 +198,59 @@ func TestConcurrentHandshakesHoldMaxPeers(t *testing.T) {
 }
 
 // TestConcurrentHandshakesForOneSession: the same session handshaking many
-// times at once (a retrying client, or a replay) gets one peer and one row.
+// times at once gets one peer and one row. On the current endpoint the
+// session's own account is answered every time, each new key taking the
+// place of the last ([SL-23]), and the row names the peer that stays; the
+// legacy endpoint, whose signature covers the session id alone, admits one
+// and refuses the others with 409, as a retrying client or a replay was
+// refused on both endpoints before.
 //
 // Rules: [SL-4].
 func TestConcurrentHandshakesForOneSession(t *testing.T) {
-	ctx, service, db, account := admissionRig(t, 50)
-	chain := &fakeChain{node: ctx.Address().String(), account: func(uint64) string { return account.String() }}
+	for _, legacy := range []bool{false, true} {
+		ctx, service, db, account := admissionRig(t, 50)
+		chain := &fakeChain{node: ctx.Address().String(), account: func(uint64) string { return account.String() }}
 
-	var wg sync.WaitGroup
-	results := make(chan *apiError, 10)
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 42, PeerData: randomBytes(t, 32)})
-			results <- apiErr
-		}()
-	}
-	wg.Wait()
-	close(results)
-
-	ok := 0
-	for apiErr := range results {
-		switch {
-		case apiErr == nil:
-			ok++
-		case apiErr.Status != 409:
-			t.Errorf("unexpected refusal: %v", apiErr)
+		var wg sync.WaitGroup
+		results := make(chan *apiError, 10)
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r := admitRequest{AccAddress: account, ID: 42, PeerData: randomBytes(t, 32), Legacy: legacy}
+				if !legacy {
+					r.Request = []byte(`{"peer":` + strconv.Itoa(i) + `}`)
+				}
+				_, apiErr := admit(ctx, chain, r, nil)
+				results <- apiErr
+			}()
 		}
-	}
-	if ok != 1 || service.PeerCount() != 1 || rows(t, db) != 1 {
-		t.Fatalf("admitted %d, peers %d, rows %d; want 1 each", ok, service.PeerCount(), rows(t, db))
+		wg.Wait()
+		close(results)
+
+		ok := 0
+		for apiErr := range results {
+			switch {
+			case apiErr == nil:
+				ok++
+			case apiErr.Status != 409:
+				t.Errorf("legacy %v: unexpected refusal: %v", legacy, apiErr)
+			}
+		}
+		want := 10
+		if legacy {
+			want = 1
+		}
+		if ok != want || service.PeerCount() != 1 || rows(t, db) != 1 {
+			t.Fatalf("legacy %v: admitted %d, peers %d, rows %d; want %d, 1, 1", legacy, ok, service.PeerCount(), rows(t, db), want)
+		}
+		var item types.Session
+		if err := db.Where(&types.Session{ID: 42}).First(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := ctx.HasPeer(item.Key); !ok {
+			t.Fatalf("legacy %v: the row names a peer the service does not hold", legacy)
+		}
 	}
 }
 
@@ -242,7 +267,7 @@ func TestFailedRecordRemovesThePeer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 7, PeerData: randomBytes(t, 32)})
+	_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 7, PeerData: randomBytes(t, 32)}, nil)
 	if apiErr == nil || apiErr.Status != 500 {
 		t.Fatalf("admit: %v", apiErr)
 	}
@@ -256,7 +281,7 @@ func TestAdmissionRefusesAnotherNodesSession(t *testing.T) {
 	ctx, service, _, account := admissionRig(t, 50)
 	chain := &fakeChain{node: "feryxnode1someoneelse", account: func(uint64) string { return account.String() }}
 
-	_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)})
+	_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)}, nil)
 	if apiErr == nil || apiErr.Code != 7 || service.PeerCount() != 0 {
 		t.Fatalf("admit: %v, peers %d", apiErr, service.PeerCount())
 	}

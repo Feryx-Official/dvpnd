@@ -8,13 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	storetypes "cosmossdk.io/store/types"
 	base "github.com/Feryx-Official/feryxhub/v12/types"
 	nodetypes "github.com/Feryx-Official/feryxhub/v12/x/node/types/v3"
 	sessiontypes "github.com/Feryx-Official/feryxhub/v12/x/session/types/v3"
+	shieldedtypes "github.com/Feryx-Official/feryxhub/v12/x/shielded/types"
 	v2subscriptiontypes "github.com/Feryx-Official/feryxhub/v12/x/subscription/types/v2"
 	subscriptiontypes "github.com/Feryx-Official/feryxhub/v12/x/subscription/types/v3"
+	abci "github.com/cometbft/cometbft/abci/types"
+	rpcclient "github.com/cometbft/cometbft/rpc/client"
 	"github.com/cosmos/cosmos-sdk/client"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkquery "github.com/cosmos/cosmos-sdk/types/query"
@@ -137,6 +142,48 @@ func (c *Client) QuerySession(id uint64) (result sessiontypes.Session, err error
 	})
 
 	return result, err
+}
+
+// QueryShieldedSession says whether the shielded pool started the session:
+// a direct session it paid for, or one it admitted under a subscription it
+// sold. The chain marks only the first on the session itself; the pool's
+// index of the sessions it started holds both, by the session's ID, and is
+// read from the pool's store with the pool's own key. A chain without the
+// pool has no such store, and no session of the pool. Any other answer the
+// chain gives is an error, so a caller that refuses the pool's sessions
+// refuses this one too.
+func (c *Client) QueryShieldedSession(id uint64) (started bool, err error) {
+	c.log.Debug("Querying the shielded pool's index of sessions", "id", strconv.FormatUint(id, 10))
+	key := shieldedtypes.WalletKey(shieldedtypes.SessionReceiptPrefix, id)
+	err = c.query("shielded_session", func(ctx client.Context) error {
+		resp, err := ctx.Client.ABCIQueryWithOptions(context.TODO(), shieldedSessionPath, key, rpcclient.ABCIQueryOptions{})
+		if err != nil {
+			return err
+		}
+
+		started, err = shieldedSessionAnswer(resp.Response)
+		return err
+	})
+
+	return started, err
+}
+
+// shieldedSessionPath is the raw read of a key in the shielded pool's store.
+var shieldedSessionPath = "/store/" + shieldedtypes.ModuleName + "/key"
+
+// shieldedSessionAnswer reads the chain's answer to QueryShieldedSession: a
+// value is a session the pool started; no value, or no store of the pool on
+// this chain, is none.
+func shieldedSessionAnswer(r abci.ResponseQuery) (bool, error) {
+	switch {
+	case r.IsOK():
+		return len(r.Value) > 0, nil
+	case r.Codespace == storetypes.ErrUnknownRequest.Codespace() && r.Code == storetypes.ErrUnknownRequest.ABCICode() &&
+		strings.Contains(r.Log, "no such store: "+shieldedtypes.ModuleName):
+		return false, nil
+	}
+
+	return false, fmt.Errorf("the chain answered code %d (%s): %s", r.Code, r.Codespace, r.Log)
 }
 
 func (c *Client) QuerySubscription(id uint64) (result *subscriptiontypes.Subscription, err error) {

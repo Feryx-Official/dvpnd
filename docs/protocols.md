@@ -41,10 +41,16 @@ Clients talk to the node over HTTPS on `remote_url` (self-signed certificate; cl
 | `GET` | `/` | Node document: `service_type` (the protocol name), `service_metadata` (the protocol's public inbound description), `version{name: "dvpnd", tag, commit}`, location, measured or declared bandwidth and peer count. Every response also carries a `Server: dvpnd/<version>` header. |
 | `POST` | `/` | Handshake used by current client apps. Body `{data, id, pub_key, signature}`: `data` is the base64 peer request (`{"public_key"}` for WireGuard, `{"uuid"}` for V2Ray), `pub_key` is `secp256k1:` + base64 compressed key, `signature` the compact signature over the 8-byte big-endian session id followed by the raw `data` bytes. Returns `{result:{data, addrs}}` with `data` = base64 JSON of the client configuration (WireGuard: `addrs` assigned to the client and `metadata[{port, public_key}]`; V2Ray: `metadata[{port, proxy_protocol, transport_protocol, transport_security, tls_pin}]`). |
 | `GET` | `/status` | Legacy status document. `bandwidth` carries `download`, `upload` (bytes per second) and `source`: `speedtest` (measured), `config` (declared by the operator) or `none`. `location` carries `city`, `country`, `country_code` (ISO 3166-1 alpha-2), `latitude`, `longitude` and `source`: the service that geolocated the node's IP, `static` when the operator set values by hand, or `none`. |
-| `POST` | `/accounts/:acc_address/sessions/:id` | Legacy handshake (`{key, signature}`, signature over the session id, verified against the account's on-chain public key). Off unless `[node] legacy_handshake = true`: the signature does not cover the key, so a captured request can be replayed. |
+| `POST` | `/accounts/:acc_address/sessions/:id` | Legacy handshake (`{key, signature}`, signature over the session id, verified against the account's on-chain public key). Off unless `[node] legacy_handshake = true`: the signature does not cover the key, so a captured request can be replayed. It refuses a session the shielded pool started (`403`, naming `POST /`), and never answers a session the node holds again. |
 
-Errors are `{success:false, error:{code, message}}`; a session or key that already
-exists answers `409`. The sections below give each field and each protocol's payload in full.
+Errors are `{success:false, error:{code, message}}`. A handshake at `POST /` for a session
+the node holds, from the session's own account, is answered again: the same peer request,
+while its peer is in place, gets the configuration the node gave it at admission, signed
+again, so a client whose reply was lost asks again; another key or request replaces the
+session's peer. Another account's handshake for that session, a key another session holds,
+and the legacy endpoint asking again answer `409`. A reply the node cannot sign answers
+`503`: the node took back what the handshake added, and the client asks again. The sections
+below give each field and each protocol's payload in full.
 
 ## The contract every service must satisfy
 
@@ -91,11 +97,14 @@ exists answers `409`. The sections below give each field and each protocol's pay
   is made the way the client signs its request: secp256k1 ECDSA over SHA-256 of the
   32-byte digest, low-s, 64 bytes. A client accepts it when the key's account address is
   the node's (the bytes of its `feryxnode` address), or, for a node that signs with an authz
-  hot key, when the chain holds a grant from the node account to that key's address for
-  `/feryx.node.v3.MsgUpdateNodeStatusRequest` (authz `Grants` query with granter, grantee
-  and that message type). The digest of fixed inputs is pinned in `api/session`'s
+  hot key, when the chain holds a grant from the node account to that key's address for the
+  session module's usage report, `/feryx.session.v3.MsgUpdateSessionRequest` (authz `Grants`
+  query with granter, grantee and that message type), not expired: the key that reports the
+  client's usage is the key its reply is signed with. A hot-key node holds the grants of all
+  four of its messages (it refuses to run without them), so a client that checks the status
+  update's grant, `/feryx.node.v3.MsgUpdateNodeStatusRequest`, finds that one too. The digest of fixed inputs is pinned in `api/session`'s
   `TestReplyDigestVector` for client implementers. The legacy endpoint's replies are not
-  signed.
+  signed, and it refuses a session the shielded pool started.
 - Every response of a node that signs, the root document included, carries
   `X-Dvpnd-Reply-Signing: dvpnd/handshake-reply/v1`, so a client that requires signed
   replies can refuse a node that does not sign before it pays for a session. It proves

@@ -18,11 +18,15 @@ import (
 	"github.com/Feryx-Official/dvpnd/v9/types"
 )
 
-// scriptChain answers with what a test sets: nil is "no such object".
+// scriptChain answers with what a test sets: nil is "no such object". The
+// shielded pool started its session when shielded is set; shieldedErr is the
+// chain not answering that question.
 type scriptChain struct {
 	session      sessiontypes.Session
 	subscription *subscriptiontypes.Subscription
 	allocation   *v2subscriptiontypes.Allocation
+	shielded     bool
+	shieldedErr  error
 }
 
 func (c *scriptChain) QuerySession(uint64) (sessiontypes.Session, error) { return c.session, nil }
@@ -32,6 +36,7 @@ func (c *scriptChain) QuerySubscription(uint64) (*subscriptiontypes.Subscription
 func (c *scriptChain) QueryAllocation(uint64, sdk.AccAddress) (*v2subscriptiontypes.Allocation, error) {
 	return c.allocation, nil
 }
+func (c *scriptChain) QueryShieldedSession(uint64) (bool, error) { return c.shielded, c.shieldedErr }
 
 // baseSession is an active session with nothing used and no byte cap.
 func baseSession(id uint64, account, node string) *sessiontypes.BaseSession {
@@ -83,7 +88,7 @@ func TestAdmissionRefusals(t *testing.T) {
 		{"plan session without an allocation", &scriptChain{session: planSession(baseSession(1, acct, node), 5),
 			subscription: active}, 404, 8},
 	} {
-		_, apiErr := admit(ctx, c.chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)})
+		_, apiErr := admit(ctx, c.chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)}, nil)
 		if apiErr == nil || apiErr.Status != c.status || apiErr.Code != c.code {
 			t.Errorf("%s: got %v, want status %d code %d", c.name, apiErr, c.status, c.code)
 		}
@@ -93,7 +98,7 @@ func TestAdmissionRefusals(t *testing.T) {
 	}
 
 	_, apiErr := admit(ctx, &scriptChain{session: planSession(baseSession(1, acct, node), 5), subscription: active,
-		allocation: allocation(1000, 0)}, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)})
+		allocation: allocation(1000, 0)}, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)}, nil)
 	if apiErr != nil || service.PeerCount() != 1 || rows(t, db) != 1 {
 		t.Fatalf("a plan session with room in its allocation: %v, %d peers, %d rows", apiErr, service.PeerCount(), rows(t, db))
 	}
@@ -136,7 +141,7 @@ func TestAdmissionEnforcesByteCaps(t *testing.T) {
 					Key: base64.StdEncoding.EncodeToString(randomBytes(t, 32)), Download: c.earlier.download})
 			}
 
-			_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)})
+			_, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)}, nil)
 			if c.wantAvailable < 0 {
 				if apiErr == nil || apiErr.Code != 8 || service.PeerCount() != 0 {
 					t.Fatalf("got %v with %d peers, want a refusal with code 8 and no peer", apiErr, service.PeerCount())
@@ -180,7 +185,7 @@ func TestAdmissionEnforcesPaidTime(t *testing.T) {
 			b.MaxDuration, b.Duration = c.max, c.used
 
 			_, apiErr := admit(ctx, &scriptChain{session: nodeSession(b)},
-				admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)})
+				admitRequest{AccAddress: account, ID: 1, PeerData: randomBytes(t, 32)}, nil)
 			if c.refused {
 				if apiErr == nil || apiErr.Code != 8 || service.PeerCount() != 0 {
 					t.Fatalf("got %v with %d peers, want a refusal with code 8 and no peer", apiErr, service.PeerCount())
@@ -219,7 +224,7 @@ func TestAnAccountKeepsOnePeer(t *testing.T) {
 		{AccAddress: other, ID: 3, PeerData: others},
 		{AccAddress: account, ID: 2, PeerData: second},
 	} {
-		if _, apiErr := admit(ctx, chain, r); apiErr != nil {
+		if _, apiErr := admit(ctx, chain, r, nil); apiErr != nil {
 			t.Fatalf("session %d: %v", r.ID, apiErr)
 		}
 	}
@@ -247,6 +252,7 @@ func (c *sessionsChain) QuerySubscription(id uint64) (*subscriptiontypes.Subscri
 func (c *sessionsChain) QueryAllocation(uint64, sdk.AccAddress) (*v2subscriptiontypes.Allocation, error) {
 	return allocation(1<<40, 0), nil
 }
+func (c *sessionsChain) QueryShieldedSession(uint64) (bool, error) { return false, nil }
 
 // TestAnAccountKeepsOnePeerAcrossItsSessions: the account's earlier peer is
 // evicted whatever session it served, a node session or a plan session on
@@ -267,7 +273,7 @@ func TestAnAccountKeepsOnePeerAcrossItsSessions(t *testing.T) {
 	var peers [][]byte
 	for id := uint64(1); id <= 5; id++ {
 		data := randomBytes(t, 32)
-		if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: id, PeerData: data}); apiErr != nil {
+		if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: id, PeerData: data}, nil); apiErr != nil {
 			t.Fatalf("session %d: %v", id, apiErr)
 		}
 		peers = append(peers, data)
@@ -294,13 +300,13 @@ func TestAnEvictedPeersUsageIsKept(t *testing.T) {
 	}}
 
 	first := randomBytes(t, 32)
-	if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: first}); apiErr != nil {
+	if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 1, PeerData: first}, nil); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	service.mu.Lock()
 	service.counters[base64.StdEncoding.EncodeToString(first)] = types.Peer{Upload: 10, Download: 20}
 	service.mu.Unlock()
-	if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 2, PeerData: randomBytes(t, 32)}); apiErr != nil {
+	if _, apiErr := admit(ctx, chain, admitRequest{AccAddress: account, ID: 2, PeerData: randomBytes(t, 32)}, nil); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	if service.HasPeer(first) {
@@ -324,14 +330,14 @@ func TestAnEvictedPeersUsageIsKept(t *testing.T) {
 	}
 	plan.session = planSession(baseSession(3, acct, node), 5)
 	earlier := randomBytes(t, 32)
-	if _, apiErr := admit(ctx, plan, admitRequest{AccAddress: account, ID: 3, PeerData: earlier}); apiErr != nil {
+	if _, apiErr := admit(ctx, plan, admitRequest{AccAddress: account, ID: 3, PeerData: earlier}, nil); apiErr != nil {
 		t.Fatal(apiErr)
 	}
 	service.mu.Lock()
 	service.counters[base64.StdEncoding.EncodeToString(earlier)] = types.Peer{Upload: 60, Download: 50}
 	service.mu.Unlock()
 	plan.session = planSession(baseSession(4, acct, node), 5)
-	if _, apiErr := admit(ctx, plan, admitRequest{AccAddress: account, ID: 4, PeerData: randomBytes(t, 32)}); apiErr == nil || apiErr.Code != 8 {
+	if _, apiErr := admit(ctx, plan, admitRequest{AccAddress: account, ID: 4, PeerData: randomBytes(t, 32)}, nil); apiErr == nil || apiErr.Code != 8 {
 		t.Fatalf("a handshake on a used allocation was admitted: %v", apiErr)
 	}
 }

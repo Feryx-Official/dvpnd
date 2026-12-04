@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/Feryx-Official/dvpnd/v9/types"
 )
@@ -84,20 +87,20 @@ func TestDatabaseSettings(t *testing.T) {
 }
 
 // TestADeletedSessionIsGone: a session row deleted the plain way is gone
-// from the file, its wallet address and peer key with it, and its id can
-// be used again. With gorm's soft delete a plain delete only stamped
+// from the file, its wallet address, peer key and kept configuration with
+// it, and its id can be used again. With gorm's soft delete a plain delete only stamped
 // deleted_at, and every delete had to remember Unscoped.
 //
 // Rules: [PV-4].
 func TestADeletedSessionIsGone(t *testing.T) {
-	const address, key = "feryx1softdeletemarker", "softdeletepeerkey"
+	const address, key, kept = "feryx1softdeletemarker", "softdeletepeerkey", "keptclientkeymarker"
 
 	path := filepath.Join(t.TempDir(), "data.db")
 	db, err := OpenDatabase(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&types.Session{ID: 1, Key: key, Address: address}).Error; err != nil {
+	if err := db.Create(&types.Session{ID: 1, Key: key, Address: address, Result: []byte(kept)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Delete(&types.Session{}, 1).Error; err != nil {
@@ -112,7 +115,73 @@ func TestADeletedSessionIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte(address)) || bytes.Contains(raw, []byte(key)) {
+	if bytes.Contains(raw, []byte(address)) || bytes.Contains(raw, []byte(key)) || bytes.Contains(raw, []byte(kept)) {
 		t.Errorf("the deleted session is still in the file")
+	}
+}
+
+// earlierSession is the session row as the release before the kept answers
+// wrote it.
+type earlierSession struct {
+	ID           uint64 `gorm:"primaryKey;uniqueIndex:idx_sessions_id"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	Subscription uint64 `gorm:"index:idx_sessions_subscription_address"`
+	Key          string `gorm:"uniqueIndex:idx_sessions_key"`
+	Address      string `gorm:"index:idx_sessions_address;index:idx_sessions_subscription_address"`
+	Available    int64
+	Download     int64
+	Upload       int64
+	BaseDownload int64
+	BaseUpload   int64
+	BaseDuration int64
+	MaxDuration  int64
+}
+
+func (earlierSession) TableName() string { return "sessions" }
+
+// TestAnEarlierSessionTableGainsTheKeptAnswer: the session table an earlier
+// release wrote gains the columns a kept answer needs when the node opens
+// it: its rows read with nothing kept, and a row of this release keeps its
+// request, its result and what its earlier peers served.
+//
+// Rules: [SL-23].
+func TestAnEarlierSessionTableGainsTheKeptAnswer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.db")
+	earlier, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := earlier.AutoMigrate(&earlierSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := earlier.Create(&earlierSession{ID: 1, Key: "k1", Address: "a", Download: 9}).Error; err != nil {
+		t.Fatal(err)
+	}
+	closeDB(t, earlier)
+
+	db, err := OpenDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeDB(t, db) })
+
+	var row types.Session
+	if err := db.Where(&types.Session{ID: 1}).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Download != 9 || row.RequestSum != nil || row.Result != nil || row.ServedBefore != 0 {
+		t.Fatalf("the earlier row reads %+v", row)
+	}
+	mine := types.Session{ID: 2, Key: "k2", Address: "a", RequestSum: []byte{1, 2}, Result: []byte("assignment"), ServedBefore: 7}
+	if err := db.Create(&mine).Error; err != nil {
+		t.Fatal(err)
+	}
+	var back types.Session
+	if err := db.Where(&types.Session{ID: 2}).First(&back).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(back.RequestSum, mine.RequestSum) || string(back.Result) != "assignment" || back.ServedBefore != 7 {
+		t.Fatalf("this release's row reads %+v", back)
 	}
 }

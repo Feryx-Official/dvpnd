@@ -139,26 +139,32 @@ func handshake(ctx *context.Context, chain chainQuerier, signer replySigner) gin
 			return
 		}
 
-		res, apiErr := admit(ctx, chain, admitRequest{AccAddress: accAddr, ID: body.ID, PeerData: peerData, Request: data})
+		// The reply is rendered and signed under the admission lock, once the
+		// peer and its row are in place. One that cannot be never goes out:
+		// admit takes back what the handshake added, and the client, told
+		// 503, asks again.
+		var (
+			result *HandshakeResult
+			header string
+		)
+		_, apiErr := admit(ctx, chain, admitRequest{AccAddress: accAddr, ID: body.ID, PeerData: peerData, Request: data},
+			func(peer []byte) *apiError {
+				var err error
+				if result, err = buildHandshakeResult(ctx, peer); err != nil {
+					return newAPIError(http.StatusInternalServerError, 10, err)
+				}
+				if header, err = signReply(signer, body.ID, data, result); err != nil {
+					return newAPIError(http.StatusServiceUnavailable, 10, fmt.Errorf("could not sign the handshake reply: %w", err))
+				}
+
+				return nil
+			})
 		if apiErr != nil {
 			replyError(ctx, c, apiErr.Status, apiErr.Code, apiErr.Err)
 			return
 		}
 
-		result, err := buildHandshakeResult(ctx, res.Peer)
-		if err != nil {
-			replyError(ctx, c, http.StatusInternalServerError, 10, err)
-			return
-		}
-
-		// The peer is admitted by now, so a reply that cannot be signed still
-		// goes out; the client decides whether to use it.
-		if header, err := signReply(signer, body.ID, data, result); err != nil {
-			ctx.Log().Error("could not sign the handshake reply", "error", err)
-		} else {
-			c.Header(ReplySignatureHeader, header)
-		}
-
+		c.Header(ReplySignatureHeader, header)
 		c.JSON(http.StatusOK, types.NewResponseResult(result))
 	}
 }

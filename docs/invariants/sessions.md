@@ -17,8 +17,9 @@ reported, a report refused) or gives clients service nobody pays for. IDs as in
 - **[SL-3] Usage that moved in either direction is stored.** A pass that sees only the
   download grow still stores it, reports it and checks the allocation.
 - **[SL-4] Admission is checked and recorded under one lock, which the jobs share.**
-  Concurrent handshakes cannot together exceed `max_peers`, and one session or one key
-  is never admitted twice, not even by a retrying client or a replay.
+  Concurrent handshakes cannot together exceed `max_peers`; a session never holds two
+  peers and a key never serves two sessions, not even under a retrying client or a
+  replay ([SL-23] says which handshakes for a session the node holds are answered).
 - **[SL-5] A peer whose session row cannot be written is removed again.** A peer without
   its row would be served unmetered until the next pass.
 - **[SL-6] Only an active session of this node, held by the signing account, is
@@ -110,3 +111,18 @@ reported, a report refused) or gives clients service nobody pays for. IDs as in
   add nothing. A report the chain refuses, over its quota when another session used the
   allocation in between, is tried on the next passes, each with a fresh bound, and stops
   once the chain ends the session ([SL-10]).
+- **[SL-23] A session the node holds is answered again for its own account, on the
+  current endpoint only.** A client whose reply was lost, or that comes back with a new
+  key, must not be stranded on a session it paid for. A handshake at `POST /` signed by
+  the session's account, for the same peer request while its peer is in place, gets the
+  configuration the service returned at admission, kept in the session's row and signed
+  again, with nothing changed on the data plane. Another peer request or key, or the
+  same with its peer gone, replaces the session's own peer (the account's other peers
+  go, [SL-8]); the row moves on to the new peer: the totals it holds become the new
+  peer's base, what the earlier peers served still counts against the allocation
+  ([SL-7]), and a byte cap leaves the new peer only what the chain and the row have not
+  counted. Such a session is not refused as full while its account holds a peer, since
+  its admission takes that peer out first. Another account's handshake for it, a key
+  another session holds, and the legacy endpoint asking for it again are refused with
+  409: that endpoint's signature covers the session id alone, so a replayed request
+  could otherwise take the session over with another peer key.

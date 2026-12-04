@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,6 +65,8 @@ type fakeChain struct {
 	loseReplyTo         int    // take the n-th broadcast, then lose the reply
 	spendBefore         int    // another wallet's transaction uses the sequence before the n-th broadcast
 	staleAccountQueries int    // the first n account queries answer the sequence before the last block's, as a backend a block behind does
+
+	store func(path string, key []byte) abci.ResponseQuery // answers a raw read of a store's key; nil serves none
 }
 
 type pendingTx struct {
@@ -151,6 +154,9 @@ func (f *fakeChain) call(method string, params json.RawMessage) (any, error) {
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
+		}
+		if f.store != nil && strings.HasPrefix(p.Path, "/store/") {
+			return &ctypes.ResultABCIQuery{Response: f.store(p.Path, p.Data)}, nil
 		}
 		value, err := f.query(p.Path, p.Data)
 		if err != nil {
