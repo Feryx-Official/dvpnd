@@ -5,7 +5,7 @@
 # Alpine release, since hnsd is built against the libraries the image runs
 # it with, and the Go toolchain is the one go.mod names and the installer
 # installs.
-FROM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 
 # Proxy binaries the node drives, pinned to the releases the client apps are
 # tested against and checked against the sha256 the project publishes. The
@@ -48,7 +48,7 @@ RUN --mount=target=/go/pkg/mod,type=cache \
     make -C /root/amneziawg-tools/src --jobs=$(nproc) && \
     make -C /root/amneziawg-tools/src DESTDIR=/root/awg-install PREFIX=/usr WITH_WGQUICK=yes WITH_BASHCOMPLETION=no WITH_SYSTEMDUNITS=no install
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 COPY --from=build /go/bin/dvpnd /usr/local/bin/process
 COPY --from=build /root/hnsd/hnsd /usr/local/bin/hnsd
